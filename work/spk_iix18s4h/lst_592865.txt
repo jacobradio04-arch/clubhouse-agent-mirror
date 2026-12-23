@@ -1,0 +1,4 @@
+file '/workspace/clubhouse-agent/work/spk_iix18s4h/c_592865_00.mp3'
+file '/workspace/clubhouse-agent/work/spk_iix18s4h/c_592865_01.mp3'
+file '/workspace/clubhouse-agent/work/spk_iix18s4h/c_592865_02.mp3'
+file '/workspace/clubhouse-agent/work/spk_iix18s4h/c_592865_03.mp3'
