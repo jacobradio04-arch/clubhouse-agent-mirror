@@ -5,9 +5,11 @@ from collections import Counter
 from . import ch_api, config
 
 def _room(txt):
-    """کد اتاق از لینک/متن."""
+    """کد اتاق از لینک/متن — شامل فرمت i/<slug>/<code>."""
     import re
-    m = re.search(r"clubhouse\.com/(?:room|i)/[^?&/]*?([A-Za-z0-9]{5,32})(?:\?|$)", txt or "")
+    m = re.search(r"clubhouse\.com/i/[^/?]+/([A-Za-z0-9]{5,32})", txt or "")
+    if m: return m.group(1)
+    m = re.search(r"clubhouse\.com/(?:room)/([A-Za-z0-9]{5,32})", txt or "")
     if m: return m.group(1)
     m = re.search(r"clubhouse\.com/room/([A-Za-z0-9]{5,32})", txt or "")
     if m: return m.group(1)
@@ -117,7 +119,10 @@ def discover(txt, lang="fa"):
     except Exception as e:
         return _err(e, "خطا در کشف هاوسها", "discover error")
 
-# 6️⃣ تاریخچه اقدامات مودر (خوانشی از چت اتاق)
+# 6️⃣ ردپای اقدامات مودر از چت اتاق — کلابهاوس endpoint عمومی تاریخچه مودر ندارد (get_room_recap در رله 404)
+_MOD_EN = ["muted", "unmuted", "kicked", "banned", "made moderator", "added speaker", "removed speaker",
+           "has been muted", "is now a moderator", "left the stage"]
+_MOD_FA = ["میوت", "سکوت", "اخراج", "حذف شد از گوینده", "مدیر شد", "بلاک", "روی صحنه"]
 def modlog(txt, lang="fa"):
     try:
         code = _room(txt)
@@ -128,10 +133,15 @@ def modlog(txt, lang="fa"):
         for m in msgs:
             t = (m.get("text") or "")
             u = (m.get("user_profile") or {}).get("name") or "؟"
-            if any(k in t.lower() for k in ["muted", "unmuted", "kicked", "banned", "made moderator", "added speaker", "removed speaker"]):
+            tl = t.lower()
+            if any(k in tl for k in _MOD_EN) or any(k in t for k in _MOD_FA):
                 evs.append(f"• {u}: {t[:80]}")
-        if not evs: return "در پیامهای این اتاق ردپای اقدام مودر پیدا نشد (یا در ۲۰ پیام آخر نیست)."
-        return f"🛡 اقدامات مودری که در چت اتاق {code} دیده شد:\n" + "\n".join(evs[:15])
+        head = (f"🛡 ردپای اقدامات مودر در {len(msgs)} پیام اخیر اتاق {code}:\n" if lang == "fa"
+                else f"🛡 Mod traces in last {len(msgs)} messages of {code}:\n")
+        if not evs:
+            return head + ("چیزی پیدا نشد — نکته: کلابهاوس تاریخچه رسمی مودری را به API عمومی نمیدهد؛ فقط اعلانهای داخل چت دیده میشود."
+                           if lang == "fa" else "Nothing found — Clubhouse exposes no official mod-history endpoint; only chat notices.")
+        return head + "\n".join(evs[:15])
     except Exception as e:
         return _err(e, "خطا در تاریخچه مودر", "modlog error")
 
@@ -171,18 +181,43 @@ def talkcsv(txt, lang="fa"):
     except Exception as e:
         return _err(e, "خطا در ساخت CSV", "talk csv error")
 
-# 8️⃣ لینک استریم m3u8 بدون دانلود کامل
+# 8️⃣ لینک استریم — ریپلی m3u8 / لایو با گوش دادن زندهٔ آگورا
 def m3u8(txt, lang="fa"):
     try:
-        code = _room(txt)
-        if not code: return "کد یا لینک اتاق ریپلی معتبر بفرست."
+        from . import handlers as _h, liveaud, config as _cfg
+        link = (txt or "").strip()
+        code = _room(link)
+        if not code: return "کد یا لینک اتاق معتبر بفرست."
+        # لینک دعوتی /i/ → کد واقعی از HTML
+        if "clubhouse.com/i/" in link:
+            real = _h._resolve_channel_from_html(link)
+            if real: code = real
+        # ۱) ریپلی؟
         jr = ch_api.call("join_replay_channel", {"channel": code, "reason": "listen"})
         url = jr.get("audio_m3u8_url")
-        if not url: return "ریپلی در دسترس نیست."
+        if not url:
+            # ۲) لایو؟ → گوش دادن زندهٔ آگورا → HLS
+            jc = ch_api.call("join_channel", {"channel": code, "attribute": "listener"})
+            if not jc.get("channel"):
+                return "این کد نه ریپلی است نه اتاق لایو — لینک تازه بفرست."
+            appid = os.environ.get("AGORA_APP_ID", "938de3e8055e42b281bb8c6f69c21f78")
+            tok = jc.get("token") or ""
+            st, msg = liveaud.start_live(code, appid, tok, jc.get("user_profile_id"))
+            import time as _t; _t.sleep(2)
+            base = os.environ.get("STREAM_PUBLIC_BASE", "").strip()
+            if base:
+                return (f"🔴 گوش دادن زنده به اتاق {code} در حال راهاندازی است (۱۰-۳۰ ثانیه صدا میآید)\n"
+                        f"🎙 {(jc.get('topic') or '—')}\n"
+                        f"لینک پخش زنده در VLC/mpv:\n{base.rstrip('/')}/live/{code}/live.m3u8")
+            return "🔴 اتاق لایو است و شنوندهٔ زنده راه افتاد؛ لینک عمومی هنوز تنظیم نیست (STREAM_PUBLIC_BASE)."
         sc = jr.get("source_channel") or {}
-        return (f"🎧 لینک استریم مستقیم اتاق {code}\n"
+        import os
+        base = os.environ.get("STREAM_PROXY_BASE", "")
+        link = (base.rstrip("/") + f"/stream/{code}/play.m3u8") if base else url
+        return (f"🎧 لینک استریم اتاق {code}\n"
                 f"🎙 {(sc.get('topic') or '—')}\n"
-                f"(در VLC/mpv باز کن: Media → Open Network Stream)\n\n{url}")
+                f"(در VLC: Media → Open Network Stream)\n\n{link}"
+                + ("" if base else "\n⚠ اگر پخش نشد، هدر User-Agent: Clubhouse لازم است."))
     except Exception as e:
         return _err(e, "خطا در گرفتن لینک استریم", "m3u8 error")
 

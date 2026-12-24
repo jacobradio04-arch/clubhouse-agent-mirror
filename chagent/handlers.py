@@ -108,6 +108,24 @@ def _resolve_live_from_slug(txt):
                     return code
     return None
 
+def _resolve_channel_from_html(link):
+    """لینک i/<slug>/<code> کد دعوتی است؛ کد واقعی داخل HTML صفحه است (کانال واقعی با regex)."""
+    import urllib.request, urllib.parse, gzip as _gz
+    try:
+        p = urllib.parse.urlsplit(link)
+        link2 = urllib.parse.urlunsplit((p.scheme, p.netloc, urllib.parse.quote(p.path, safe="/"), p.query, ""))
+        req = urllib.request.Request(link2, headers={"User-Agent": "Mozilla/5.0 (Android; Mobile)"})
+        r = urllib.request.urlopen(req, timeout=20)
+        raw = r.read()
+        if r.headers.get("Content-Encoding") == "gzip": raw = _gz.decompress(raw)
+        html = raw.decode("utf-8", "ignore")
+        m = re.search(r'channel["\']?\s*[:=]\s*["\']([A-Za-z0-9]{5,32})["\']', html)
+        if not m:
+            m = re.search(r"/room/([A-Za-z0-9]{5,32})", html)
+        return m.group(1) if m else None
+    except Exception:
+        return None
+
 def _club_id(txt):
     """شناسهٔ هاوس از لینک clubhouse.com/club/<slug> یا /house/<slug> یا نام — با جستجوی SocialClub."""
     t = txt or ""
@@ -143,7 +161,8 @@ def _house_replay_list(club, page=1):
 def _house_replay_kb(lang, items, club, page, has_next):
     rows = []
     for r in items[:10]:
-        ch = (r.get("channel_obj") or r)
+        ch = (r.get("channel_obj") or r.get("channel") or r)
+        if not isinstance(ch, dict): continue
         code = str(ch.get("channel") or "")
         topic = (ch.get("topic") or "—")[:38]
         dur = r.get("duration_ms") or ch.get("duration_ms") or 0
@@ -161,6 +180,7 @@ def _house_replay_kb(lang, items, club, page, has_next):
 
 async def handle_room_link(m, lang, code, raw=None):
     """لینک اتاق: ریپلی → فایل؛ لایو/بدون ریپلی → دیدهبانی خودکار تا انتشار."""
+    import logging as _lg; _lg.getLogger(__name__).info("room-link code=%s raw=%s", code, (raw or "")[:60])
     jr = replays.join_replay(code)
     url = jr.get("audio_m3u8_url")
     if url:
@@ -171,9 +191,22 @@ async def handle_room_link(m, lang, code, raw=None):
     jc = ch_api.call("join_channel", {"channel": code, "attribute": "listener"})
     is_live = bool(jc.get("channel"))
     # نکته: is_private برای لانژها هم true است ولی join موفق یعنی دسترسی مجاز — فقط رد شدنِ join محرمانه است
-    if not is_live:
-        # کد لینک ممکن است کد دعوتی باشد — با اسلاگ فارسی لینک اتاق لایو واقعی را پیدا کن
-        resolved = _resolve_live_from_slug(raw) if raw else None
+    if not is_live and url is None:
+        # کد لینک ممکن است کد دعوتی باشد — resolver HTML (قطعی)، بعد جستجوی اسلاگ
+        resolved = _resolve_channel_from_html(raw) if raw else None
+        if not resolved:
+            resolved = _resolve_live_from_slug(raw) if raw else None
+        if resolved and resolved != code:
+            _lg.getLogger(__name__).info("resolved %s -> %s", code, resolved)
+            code = resolved
+            jr = replays.join_replay(code)
+            url = jr.get("audio_m3u8_url")
+            if url:
+                sc = jr.get("source_channel") or {}
+                await m.answer(f"🎙 {sc.get('topic') or code}")
+                return await _start_download(m, lang, code)
+            jc = ch_api.call("join_channel", {"channel": code, "attribute": "listener"})
+            is_live = bool(jc.get("channel"))
         if resolved:
             code = resolved
             jc = ch_api.call("join_channel", {"channel": code, "attribute": "listener"})
@@ -343,7 +376,12 @@ async def on_text(m: Message):
             return await m.answer(features.profile(uh), parse_mode="Markdown", reply_markup=_back(lang))
         except Exception:
             return await m.answer(i18n.t(lang, "notfound"))
-    # ⚡ اولویت: حالت درانتظار (AWAIT) بر لینک اتاق — باگ ربودن ورودی
+    # 🔗 لینک clubhouse همیشه نیت صریح است — حتی اگر در یک حالت انتظار باشیم
+    if "clubhouse.com/" in txt:
+        code = _room_code(txt)
+        if code:
+            return await handle_room_link(m, lang, code, txt)
+    # ⚡ اولویت: حالت درانتظار (AWAIT) بر سایر ورودیها — باگ ربودن ورودی
     mode = AWAIT.pop(m.from_user.id, None)
     if not mode:
         # 🔗 بدون حالت: لینک اتاق/دعوتنامه → استخراج کد و مسیر ریپلی خودکار

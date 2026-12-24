@@ -1,6 +1,0 @@
-file '/workspace/clubhouse-agent/work/spk_iix18s4h/c_711311_00.mp3'
-file '/workspace/clubhouse-agent/work/spk_iix18s4h/c_711311_01.mp3'
-file '/workspace/clubhouse-agent/work/spk_iix18s4h/c_711311_02.mp3'
-file '/workspace/clubhouse-agent/work/spk_iix18s4h/c_711311_03.mp3'
-file '/workspace/clubhouse-agent/work/spk_iix18s4h/c_711311_04.mp3'
-file '/workspace/clubhouse-agent/work/spk_iix18s4h/c_711311_05.mp3'

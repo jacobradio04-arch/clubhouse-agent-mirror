@@ -1,7 +1,4 @@
-.venv/
+work/
+*.ts
+*.ogg
 __pycache__/
-*.pyc
-*.db
-.env
-bot-secrets/
-wallets.env
