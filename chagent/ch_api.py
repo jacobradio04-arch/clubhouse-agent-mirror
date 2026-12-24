@@ -15,7 +15,8 @@ def call(path, body=None, method=None, timeout=35, retries=3):
     """درخواست به رله. GET وقتی body=None و method=None. خروجی dict؛ خطا dict با success:false."""
     if method is None:
         method = "GET" if body is None else "POST"
-    url = config.RELAY + path if not path.startswith("http") else path
+        path = "/" + path.lstrip("/")  # نرمالسازی — رله همیشه با / کار میکند
+        url = path if path.startswith("http") else config.RELAY.rstrip("/") + path
     data = json.dumps(body).encode() if body is not None else None
     wait = 3
     for i in range(retries):

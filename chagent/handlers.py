@@ -4,7 +4,7 @@ from pathlib import Path
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.filters import Command
-from . import db, replays, config, worker, features, i18n, reports
+from . import db, replays, config, worker, features, i18n, reports, bonus
 
 router = Router()
 AWAIT = {}  # tg_id -> mode
@@ -26,7 +26,13 @@ def _kb(lang):
             [InlineKeyboardButton(text=L("menu_talk"), callback_data="m:talk"),
              InlineKeyboardButton(text=L("menu_replays"), callback_data="m:replays")],
             [InlineKeyboardButton(text=L("menu_speaker") + " 🆕", callback_data="m:speaker"),
-             InlineKeyboardButton(text=L("menu_premium"), callback_data="m:premium")],
+             InlineKeyboardButton(text=L("menu_live_now"), callback_data="b:live")],
+            [InlineKeyboardButton(text=L("menu_audience"), callback_data="b:audience"),
+             InlineKeyboardButton(text=L("menu_m3u8"), callback_data="b:m3u8")],
+            [InlineKeyboardButton(text=L("menu_badges"), callback_data="b:badges"),
+             InlineKeyboardButton(text=L("menu_discover"), callback_data="b:discover")],
+            [InlineKeyboardButton(text=L("menu_talkcsv"), callback_data="b:talkcsv"),
+             InlineKeyboardButton(text=L("menu_modlog"), callback_data="b:modlog")],
             [InlineKeyboardButton(text=L("menu_transcript"), callback_data="soon"),
              InlineKeyboardButton(text=L("menu_summary"), callback_data="soon")],
             [InlineKeyboardButton(text=L("menu_translate"), callback_data="soon"),
@@ -71,7 +77,9 @@ def _set(mode, c):
     AWAIT[c.from_user.id] = mode
 
 def _room_code(txt):
-    """کد اتاق از لینک clubhouse.com/room/XXX یا ?channel=XXX یا خود کد."""
+    """کد اتاق از لینک clubhouse.com/room/XXX یا /i/<slug>/XXX یا ?channel=XXX یا خود کد."""
+    m = re.search(r"clubhouse\.com/(?:room|i)/[^/]*?/([A-Za-z0-9]{5,32})", txt or "")
+    if m: return m.group(1)
     m = re.search(r"clubhouse\.com/room/([A-Za-z0-9]{5,32})", txt or "")
     if m: return m.group(1)
     m = re.search(r"[?&]channel=([A-Za-z0-9]{5,32})", txt or "")
@@ -138,12 +146,14 @@ async def handle_room_link(m, lang, code, raw=None):
         sc = jr.get("source_channel") or {}
         await m.answer(f"🎙 {sc.get('topic') or code}")
         return await _start_download(m, lang, code)
-    err = str(jr.get("error_message") or "")
-    if "ended" in err.lower() or "replay" in err.lower():
-        db.q("INSERT OR IGNORE INTO watches(tg_id,kind,target) VALUES(?,?,?)", (m.from_user.id, "channel", code))
-        return await m.answer(i18n.t(lang, "replay_wait").format(code=code), reply_markup=_back(lang))
+    # تشخیص لایو فقط با شاهد مثبت: join_channel جواب داد → اتاق لایو است
+    jc = ch_api.call("join_channel", {"channel": code, "attribute": "listener"})
+    is_live = bool(jc.get("channel"))
+    # نکته: is_private برای لانژها هم true است ولی join موفق یعنی دسترسی مجاز — فقط رد شدنِ join محرمانه است
     db.q("INSERT OR IGNORE INTO watches(tg_id,kind,target) VALUES(?,?,?)", (m.from_user.id, "channel", code))
-    return await m.answer(i18n.t(lang, "live_wait").format(code=code), reply_markup=_back(lang))
+    if is_live:
+        return await m.answer(i18n.t(lang, "live_wait").format(code=code), reply_markup=_back(lang))
+    return await m.answer(i18n.t(lang, "replay_wait").format(code=code), reply_markup=_back(lang))
 
 @router.callback_query(F.data == "m:search")
 async def search_cb(c: CallbackQuery):
@@ -239,16 +249,17 @@ def _wallets_text(lang):
             lines.append(f"• {name}: `{addr}`")
     return "\n".join(lines) or config.CRYPTO_WALLET
 
-@router.callback_query(F.data == "m:premium")
-async def premium_cb(c: CallbackQuery):
+@router.callback_query(F.data.startswith("b:"))
+async def bonus_cb(c: CallbackQuery):
+    """۸ قابلیت بونوس فقط-خواندنی — متن فارسی پیشفرض با fallback انگلیسی."""
     lang = _lang(c.from_user.id) or "en"
-    pl = db.plan_name(c.from_user.id)
-    txt = i18n.t(lang, "price_list")
-    if pl:
-        txt += "\n\n" + i18n.t(lang, "premium_ok").format(exp=pl[1])
-    await c.message.answer(txt)
-    await c.message.answer(i18n.t(lang, "pay_addr").format(addr=_wallets_text(lang)), parse_mode="Markdown")
-    _set("txid", c); await c.answer()
+    which = c.data.split(":", 1)[1]
+    ask = {"live": i18n.t(lang, "ask_bonus_live"), "audience": i18n.t(lang, "ask_bonus_room"),
+           "m3u8": i18n.t(lang, "ask_bonus_room"), "badges": i18n.t(lang, "ask_bonus_user"),
+           "discover": i18n.t(lang, "ask_bonus_topic"), "talkcsv": i18n.t(lang, "ask_talk"),
+           "modlog": i18n.t(lang, "ask_bonus_room")}
+    await c.message.answer(ask.get(which, i18n.t(lang, "soon")))
+    _set("bonus:" + which, c); await c.answer()
 
 @router.callback_query(F.data == "soon")
 async def soon_cb(c: CallbackQuery):
@@ -266,11 +277,10 @@ async def talk_cb(c: CallbackQuery):
 @router.callback_query(F.data == "m:help")
 async def help_cb(c: CallbackQuery):
     lang = _lang(c.from_user.id) or "en"
-    left = db.quota_left(c.from_user.id, config.FREE_DAILY_DOWNLOADS)
-    q = {"fa": f"🎁 سهمیهٔ امروز: {left} دانلود\n\n🚧 بهزودی: زیرنویس چندزبانه، خلاصهٔ هوشمند، ترجمه، صدای جداگانهٔ گویندهها",
-         "en": f"🎁 Today's quota: {left} downloads\n\n🚧 Soon: multilingual subtitles, AI summaries, translation, per-speaker audio",
-         "ar": f"🎁 حصتك اليوم: {left}", "ru": f"🎁 Лимит на сегодня: {left}",
-         "hi": f"🎁 आज का कोटा: {left}", "zh": f"🎁 今日额度：{left}"}
+    q = {"fa": "✅ همهٔ امکانات این نسخه رایگان است.\n\n🚧 بهزودی: زیرنویس چندزبانه، خلاصهٔ هوشمند، ترجمه",
+         "en": "✅ All features are free in this build.\n\n🚧 Soon: subtitles, AI summaries, translation",
+         "ar": "✅ كل الميزات مجانية.", "ru": "✅ Все функции бесплатны.",
+         "hi": "✅ सभी सुविधाएँ मुफ़्त हैं।", "zh": "✅ 全部功能免费。"}
     await c.message.answer(i18n.t(lang, "welcome") + "\n\n" + q[lang],
                            parse_mode="Markdown", reply_markup=_back(lang))
     await c.answer()
@@ -290,8 +300,6 @@ def _search_kb(lang, items):
 async def _start_download(m, lang, channel):
     if not re.fullmatch(r"[A-Za-z0-9]{5,32}", channel or ""):
         return await m.answer(i18n.t(lang, "invalid_code"))
-    if not db.is_premium(m.from_user.id) and db.quota_left(m.from_user.id, config.FREE_DAILY_DOWNLOADS) <= 0:
-        return await m.answer(i18n.t(lang, "quota_out"))
     did = db.q("INSERT INTO downloads(tg_id,channel) VALUES(?,?)", (m.from_user.id, channel))
     db.add_job("download", json.dumps({"channel": channel, "tg": m.from_user.id, "did": did}))
     await m.answer(i18n.t(lang, "queued"))
@@ -307,12 +315,13 @@ async def on_text(m: Message):
             return await m.answer(features.profile(uh), parse_mode="Markdown", reply_markup=_back(lang))
         except Exception:
             return await m.answer(i18n.t(lang, "notfound"))
-    # 🔗 لینک اتاق/دعوتنامه → استخراج کد و مسیر ریپلی خودکار
-    code = _room_code(txt)
-    if code:
-        return await handle_room_link(m, lang, code, txt)
+    # ⚡ اولویت: حالت درانتظار (AWAIT) بر لینک اتاق — باگ ربودن ورودی
     mode = AWAIT.pop(m.from_user.id, None)
     if not mode:
+        # 🔗 بدون حالت: لینک اتاق/دعوتنامه → استخراج کد و مسیر ریپلی خودکار
+        code = _room_code(txt)
+        if code:
+            return await handle_room_link(m, lang, code, txt)
         return await m.answer(i18n.t(lang, "welcome"), parse_mode="Markdown", reply_markup=_kb(lang))
     if mode == "search":
         # جستجوی لایو با بخشی از تیتر: کل عبارت، سپس بدون فاصلهها (رفتار fuzzy سرور)
@@ -354,15 +363,6 @@ async def on_text(m: Message):
     elif mode == "report":
         rep = reports.user_report(txt, lang)
         await m.answer(rep or i18n.t(lang, "notfound"), reply_markup=_back(lang))
-    elif mode == "txid":
-        tx = txt if re.fullmatch(r"[A-Za-z0-9]{16,80}", txt) else None
-        if not tx: return await m.answer(i18n.t(lang, "notfound"))
-        db.q("INSERT INTO payments(tg_id,plan,txid) VALUES(?,?,?)", (m.from_user.id, "manual", tx))
-        await m.answer(i18n.t(lang, "txid_sent"))
-        try:
-            await m.bot.send_message(config.ADMIN_CHAT_ID, f"💰 TXID from {m.from_user.id}:\n{tx}\n/approve {m.from_user.id} Pro 1")
-        except Exception:
-            pass
     elif mode == "replays":
         club = _club_id(txt)
         if not club: return await m.answer(i18n.t(lang, "notfound"))
@@ -373,6 +373,8 @@ async def on_text(m: Message):
         club = _club_id(txt)
         if not club: return await m.answer(i18n.t(lang, "notfound"))
         await m.answer(reports.house_deep_report(club, lang), reply_markup=_back(lang))
+    elif mode and mode.startswith("bonus:"):
+        await m.answer(bonus.run(mode.split(":", 1)[1], txt, lang))
     elif mode == "watch":
         if txt.isdigit() and len(txt) > 10:
             db.q("INSERT OR IGNORE INTO watches(tg_id,kind,target) VALUES(?,?,?)", (m.from_user.id, "club", txt))
@@ -400,6 +402,8 @@ def send_job_result(bot, jid, kind, payload, status, result):
             for sf in r["speaker_files"][:10]:
                 with open(sf["file"], "rb") as fh:
                     bot.send_audio(tg, fh, title=f"🎤 {sf['name']}"[:60], caption=cap)
+            if r.get("tmp"):
+                import shutil as _sh; _sh.rmtree(r["tmp"], ignore_errors=True)  # پاکسازی فایلهای موقت گوینده
             return
         f = Path(r["file"])
         if f.stat().st_size > config.TELEGRAM_MAX_MB * 1024 * 1024:
@@ -412,7 +416,6 @@ def send_job_result(bot, jid, kind, payload, status, result):
                 bot.send_audio(tg, fh, title=r.get("topic", "room")[:60], caption=cap)
         db.q("UPDATE downloads SET status='done', file=?, size=?, done=datetime('now') WHERE id=?",
              (str(f), f.stat().st_size, p.get("did")))
-        if not db.is_premium(tg): db.quota_bump(tg)
         replays.cleanup(f)
     except Exception:
         pass
@@ -433,21 +436,3 @@ async def takedown(m: Message):
     db.q("UPDATE downloads SET status='taken-down' WHERE channel=?", (parts[1],))
     await m.answer(f"✅ {parts[1]}")
 
-@router.message(Command("approve"))
-async def approve(m: Message):
-    """ادمین: /approve <tg_id> <Plan> <months> — فعالسازی اشتراک پس از پرداخت"""
-    if m.from_user.id != config.ADMIN_CHAT_ID: return
-    parts = (m.text or "").split()
-    if len(parts) < 3: return await m.answer("usage: /approve <tg_id> <Plan> <months>")
-    tg, plan = int(parts[1]), parts[2]
-    months = int(parts[3]) if len(parts) > 3 else 1
-    import datetime as dt
-    cur = db.q("SELECT expires FROM subs WHERE tg_id=?", (tg,), fetch=True)
-    base = dt.date.fromisoformat(cur[0][0]) if cur and cur[0][0] else dt.date.today()
-    exp = (base + dt.timedelta(days=30 * months)).isoformat()
-    db.q("INSERT INTO subs(tg_id,plan,expires) VALUES(?,?,?) ON CONFLICT(tg_id) DO UPDATE SET plan=?, expires=?",
-         (tg, plan, exp, plan, exp))
-    db.q("UPDATE payments SET status='approved' WHERE tg_id=?", (tg,))
-    await m.answer(f"✅ {tg} → {plan} until {exp}")
-    try: await m.bot.send_message(tg, i18n.t(_lang(tg) or "en", "premium_ok").format(exp=exp))
-    except Exception: pass

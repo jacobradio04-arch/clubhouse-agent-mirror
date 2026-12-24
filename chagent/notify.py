@@ -11,7 +11,8 @@ def poll_loop(bot):
                     _poll_club(bot, target)
                 elif kind == "user":
                     _poll_user(bot, target)
-                # kind=='channel' (اعلان لایو شدن اتاق مشخص) در فاز ۳
+                elif kind == "channel":
+                    _poll_channel(bot, target)
                 time.sleep(2)  # فاصلهٔ مهربان بین پولینگها
         except Exception:
             pass
@@ -36,8 +37,26 @@ def _poll_club(bot, club_id):
             except Exception: pass
     db.q("UPDATE watches SET last_seen=? WHERE kind='club' AND target=?", (str(latest), str(club_id)))
 
+def _poll_channel(bot, channel):
+    """واچ اتاق: لایو → پس از پایان و انتشار ریپلی، اعلان + دکمهٔ دانلود."""
+    jc = ch_api.call("join_channel", {"channel": channel, "attribute": "listener"})
+    ch = jc if jc.get("channel") else {}
+    if ch:
+        return  # هنوز لایو است — صبر
+    jr = ch_api.call("join_replay_channel", {"channel": channel, "reason": "listen"})
+    if not jr.get("audio_m3u8_url"):
+        return  # ریپلی هنوز منتشر نشده
+    subs = db.q("SELECT tg_id FROM watches WHERE kind='channel' AND target=?", (channel,), fetch=True)
+    for (tg,) in subs:
+        try: bot.send_message(tg, f"🎬 ریپلی اتاق منتشر شد!\n🎙 {(ch.get('topic') or channel)}",
+                              reply_markup=_dl_kb(channel))
+        except Exception: pass
+    db.q("DELETE FROM watches WHERE kind='channel' AND target=?", (channel,))
+
 def _poll_user(bot, user_id):
-    d = ch_api.call(f"get_profile_replay_feed?user_id={user_id}&page=1&page_size=5")
+    # get_profile_replay_feed فقط POST جواب میدهد
+    d = ch_api.call("get_profile_replay_feed", {"user_id": int(user_id) if str(user_id).isdigit() else user_id,
+                                                "page": 1, "page_size": 5})
     items = d.get("replays") or d.get("items") or []
     if not items: return
     latest = str((items[0].get("channel") or (items[0].get("channel_obj") or {}).get("channel") or ""))

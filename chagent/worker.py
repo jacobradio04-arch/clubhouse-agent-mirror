@@ -25,8 +25,11 @@ def worker_loop(bot_send=None):  # noqa
                 from . import features
                 spks, topic, tmp = features.per_speaker_audio(payload["channel"])
                 files = [{"name": n, "file": str(f)} for n, f in spks]
-                result = json.dumps({"speaker_files": files, "topic": topic}, ensure_ascii=False)
-                import shutil as _sh; _sh.rmtree(tmp, ignore_errors=False) if False else None
+                result = json.dumps({"speaker_files": files, "topic": topic, "tmp": str(tmp)}, ensure_ascii=False)
+            elif kind == "clip":
+                from . import features
+                out, cap = features.build_clip(payload["channel"], payload.get("offset", 0), payload.get("dur", 30))
+                result = json.dumps({"file": str(out), "topic": cap}, ensure_ascii=False)
             else:
                 status, result = "failed", json.dumps({"error": "unknown kind"})
         except Exception as e:

@@ -40,7 +40,7 @@ def chat_stats(channel, query=None):
         if query and query.lower() in (m.get("text") or "").lower():
             hits.append(f"• {name}: {(m.get('text') or '')[:80]}")
     top = "، ".join(f"{n} ({c})" for n, c in cnt.most_common(5))
-    out = f"💬 چت اتاق {channel}: {len(msgs)} پیام\n🏆 پرحرفترین: {top}"
+    out = f"💬 چت اتاق {channel}: آخرین {len(msgs)} پیام (مجموع واقعی ممکن است بیشتر باشد)\n🏆 پرحرفترین: {top}"
     if query:
         out += f"\n\n🔎 نتایج «{query}»:\n" + ("\n".join(hits[:10]) or "چیزی پیدا نشد")
     return out
@@ -72,6 +72,7 @@ def talk_time(channel, lang="fa"):
     jr = ch_api.call("join_replay_channel", {"channel": channel, "reason": "listen"})
     url = jr.get("primary_speaker_list_url")
     if not url: return "خط زمانی گویندهها برای این ریپلی موجود نیست."
+    total_ms = int((jr.get("source_channel") or {}).get("duration_ms") or jr.get("duration_ms") or 0)
     names = {}
     for u in (jr.get("all_primary_speaker_user_profiles") or []):
         names[str(u.get("user_id") or u.get("id") or "")] = u.get("name") or "؟"
@@ -83,7 +84,7 @@ def talk_time(channel, lang="fa"):
     dur = defaultdict(int)
     evs = [(int(t), str(uid)) for t, uid in trans]
     for i, (t, uid) in enumerate(evs):
-        end = evs[i + 1][0] if i + 1 < len(evs) else evs[-1][0]
+        end = evs[i + 1][0] if i + 1 < len(evs) else (total_ms or evs[-1][0])  # آخرین گوینده تا پایان ریپلی
         dur[uid] += max(0, end - t)
     rank = sorted(dur.items(), key=lambda x: -x[1])[:8]
     mm = lambda ms: f"{ms//60000}m{int(ms%60000/1000):02d}s"
