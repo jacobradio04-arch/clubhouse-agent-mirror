@@ -154,6 +154,19 @@ def _user_handle(txt):
     if re.fullmatch(r"@[A-Za-z0-9_.]{2,40}", t): return t[1:]
     return None
 
+def _house_card(txt):
+    """کارت هاوس: نام + تعداد اعضا (get_social_club) — از جستجوی SocialClub."""
+    cid = _club_id(txt)
+    if not cid: return None
+    sc = ch_api.call("get_social_club", {"social_club_id": int(cid)}, retries=1)
+    o = (sc.get("social_club") or {})
+    name = (o.get("name") or "?")
+    mem = o.get("num_members")
+    desc = ((o.get("description") or "") or (o.get("rules") or ""))[:120]
+    line = f"🏛 {name}\n👥 اعضا: {mem}" if mem is not None else f"🏛 {name}"
+    if desc: line += f"\n📝 {desc}"
+    return line, cid
+
 def _house_replay_list(club, page=1):
     d = replays.club_replays(club, page=page, page_size=10)
     return d.get("replays") or [], bool(d.get("next_cursor"))
@@ -213,7 +226,17 @@ async def handle_room_link(m, lang, code, raw=None):
             is_live = bool(jc.get("channel"))
     db.q("INSERT OR IGNORE INTO watches(tg_id,kind,target) VALUES(?,?,?)", (m.from_user.id, "channel", code))
     if is_live:
-        return await m.answer(i18n.t(lang, "live_wait").format(code=code), reply_markup=_back(lang))
+        chd = (jc.get("channel") or {})
+        return await m.answer(
+            "🔴 این اتاق الان لایو است:\n🎙 " + ((chd.get("topic") or "")[:70] or code) +
+            f"\n🗣 گویندهها: {len(chd.get('speaker_ids') or [])} | 👂 شنوندهها: {len(chd.get('audience_ids') or [])}" +
+            "\n⏳ دیدهبانی روشن شد — به محض انتشار ریپلی، فایل میآید.",
+            reply_markup=_back(lang))
+    # تشخیص صادقانهٔ اتاق تمامشده (الگوی مستند: 400) در برابر شلوغی سرور
+    g = ch_api.call("get_channel", {"channel": code}, retries=1)
+    if g.get("_code") == 400 and not g.get("_throttle") and not g.get("rate_limited"):
+        return await m.answer("⛔ این اتاق دیگر لایو نیست (تمام شده) و ریپلی از آن ذخیره نشده بود.\n"
+                              "لینک اتاق لایو دیگری بفرست تا دیدهبانی برایش بگذارم.", reply_markup=_back(lang))
     return await m.answer(i18n.t(lang, "replay_wait").format(code=code), reply_markup=_back(lang))
 
 @router.callback_query(F.data == "m:search")
@@ -378,9 +401,26 @@ async def on_text(m: Message):
             return await m.answer(i18n.t(lang, "notfound"))
     # 🔗 لینک clubhouse همیشه نیت صریح است — حتی اگر در یک حالت انتظار باشیم
     if "clubhouse.com/" in txt:
+        uh0 = _user_handle(txt)
+        if uh0 and not _room_code(txt):
+            try:
+                return await m.answer(features.profile(uh0), parse_mode="Markdown", reply_markup=_back(lang))
+            except Exception:
+                return await m.answer(i18n.t(lang, "notfound"))
         code = _room_code(txt)
         if code:
             return await handle_room_link(m, lang, code, txt)
+        # لینک هاوس بدون کد اتاق → کارت هاوس + ریپلیها (بدون نیاز به انتخاب منو)
+        if "clubhouse.com/club/" in txt or "clubhouse.com/house/" in txt:
+            hc = _house_card(txt)
+            if hc:
+                line, club = hc
+                items, has_next = _house_replay_list(club, 1)
+                if items:
+                    await m.answer(line)
+                    return await m.answer(i18n.t(lang, "list_head") + f" {club}",
+                                          reply_markup=_house_replay_kb(lang, items, club, 1, has_next))
+                return await m.answer(line + "\n(ریپلی ذخیرهشدهای برای این هاوس نداریم)", reply_markup=_back(lang))
     # ⚡ اولویت: حالت درانتظار (AWAIT) بر سایر ورودیها — باگ ربودن ورودی
     mode = AWAIT.pop(m.from_user.id, None)
     if not mode:
