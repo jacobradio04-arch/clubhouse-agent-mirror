@@ -8,6 +8,19 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 async def main():
     db.init()
+    # بوت استرپ سشن از مخزن مرکزی (قانون آهن: سشنها هرگز نمیرند)
+    try:
+        from . import sessionmgr
+        s = sessionmgr.active()
+        if s:
+            sessionmgr._apply(s)
+            ok, _ = sessionmgr.probe_alive()
+            logging.info("session boot: uid=%s alive=%s", s.get("uid"), ok)
+            if not ok:
+                rv = sessionmgr.revive(s)
+                logging.info("session revive on boot: %s", rv.get("success"))
+    except Exception as e:
+        logging.warning("session boot failed: %s", e)
     bot = Bot(token=config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=None))
     dp = Dispatcher()
     dp.include_router(handlers.router)
