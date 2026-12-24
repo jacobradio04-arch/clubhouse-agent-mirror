@@ -4,7 +4,8 @@ from pathlib import Path
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.filters import Command
-from . import db, replays, config, worker, features, i18n, reports, bonus
+from . import db, replays, config, worker, features, i18n, reports, bonus, uploadam
+from . import ch_api
 
 router = Router()
 AWAIT = {}  # tg_id -> mode
@@ -87,6 +88,26 @@ def _room_code(txt):
     if re.fullmatch(r"[A-Za-z0-9]{5,32}", (txt or "").strip()): return txt.strip()
     return None
 
+def _resolve_live_from_slug(txt):
+    """لینکهای i/<slug>/<code> کد دعوتی دارند نه کد اصلی؛ با اسلاگ فارسی جستجو و کد لایو واقعی."""
+    import urllib.parse as up
+    m = re.search(r"clubhouse\.com/i/([^/?]+)", txt or "")
+    if not m: return None
+    slug = up.unquote(m.group(1))
+    slug = slug.replace("-", " ").replace("_", " ").strip()
+    words = [w for w in slug.split() if len(w) > 2]
+    for q in [slug, " ".join(words[:4]), " ".join(words[:2])] if words else [slug]:
+        if not q: continue
+        d = ch_api.call("search", {"query": q, "limit_to_object_types": ["LiveChannel"], "page_size": 5})
+        for it in (d.get("items") or []):
+            ch = it.get("channel") or it.get("channel_obj") or {}
+            code = str(ch.get("channel") or "")
+            if code and re.fullmatch(r"[A-Za-z0-9]{5,32}", code):
+                jc = ch_api.call("join_channel", {"channel": code, "attribute": "listener"})
+                if jc.get("channel"):
+                    return code
+    return None
+
 def _club_id(txt):
     """شناسهٔ هاوس از لینک clubhouse.com/club/<slug> یا /house/<slug> یا نام — با جستجوی SocialClub."""
     t = txt or ""
@@ -150,6 +171,13 @@ async def handle_room_link(m, lang, code, raw=None):
     jc = ch_api.call("join_channel", {"channel": code, "attribute": "listener"})
     is_live = bool(jc.get("channel"))
     # نکته: is_private برای لانژها هم true است ولی join موفق یعنی دسترسی مجاز — فقط رد شدنِ join محرمانه است
+    if not is_live:
+        # کد لینک ممکن است کد دعوتی باشد — با اسلاگ فارسی لینک اتاق لایو واقعی را پیدا کن
+        resolved = _resolve_live_from_slug(raw) if raw else None
+        if resolved:
+            code = resolved
+            jc = ch_api.call("join_channel", {"channel": code, "attribute": "listener"})
+            is_live = bool(jc.get("channel"))
     db.q("INSERT OR IGNORE INTO watches(tg_id,kind,target) VALUES(?,?,?)", (m.from_user.id, "channel", code))
     if is_live:
         return await m.answer(i18n.t(lang, "live_wait").format(code=code), reply_markup=_back(lang))
@@ -407,7 +435,16 @@ def send_job_result(bot, jid, kind, payload, status, result):
             return
         f = Path(r["file"])
         if f.stat().st_size > config.TELEGRAM_MAX_MB * 1024 * 1024:
-            bot.send_message(tg, i18n.t(lang, "big_file")); return
+            import os as _os
+            _os.environ.setdefault("UPLOAD_AM_TOKEN", config.UPLOAD_AM_TOKEN)
+            url, err = uploadam.upload(str(f))
+            if url:
+                bot.send_message(tg, f"📦 فایل بزرگ بود ({f.stat().st_size // 1048576}MB) — لینک دانلود:\n{url}")
+            else:
+                bot.send_message(tg, i18n.t(lang, "big_file") + f"\n({err})")
+            try: f.unlink(missing_ok=True)
+            except Exception: pass
+            return
         with open(f, "rb") as fh:
             cap = i18n.t(lang, "caption")
             if kind == "clip":

@@ -37,3 +37,4 @@ WALLETS = {
 
 MAX_FILE_MB = 60           # بالای این به کاربر فایل نمیفرستیم (محدودیت تلگرام ۵۰MB واقعی)
 TELEGRAM_MAX_MB = 49
+UPLOAD_AM_TOKEN = os.environ.get("UPLOAD_AM_TOKEN", "")
