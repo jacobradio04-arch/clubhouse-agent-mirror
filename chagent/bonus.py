@@ -1,6 +1,6 @@
 """۸ قابلیت بونوس فقط-خواندنی (get_*/search_*) — هیچ عملیات نوشتنی کلابهاوس از بات.
 هر تابع ورودی متنی کاربر را میگیرد و متن تلگرامی برمیگرداند؛ خطا همیشه فارسی/انگلیسی راهنما."""
-import json, csv, io
+import json, csv, io, os
 from collections import Counter
 from . import ch_api, config
 
