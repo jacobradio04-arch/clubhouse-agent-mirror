@@ -83,6 +83,8 @@ def revive(s):
     pw = os.environ.get("CH_PASSWORD", "")
     if not pw:
         return {"success": False, "error_message": "no password in env"}
+    if not s.get("phone"):
+        return {"success": False, "error_message": "no phone in session record"}
     body = {"password": pw, "phone_number": s["phone"], "phoneNumber": s["phone"]}
     old_dev = config.CH_DEVICE_ID
     with _sess_lock:  # DeviceId + توکن حین احیا؛ همزمانی با probe/متدهای دیگر ممنوع
