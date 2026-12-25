@@ -384,8 +384,20 @@ def _search_kb(lang, items):
 async def _start_download(m, lang, channel):
     if not re.fullmatch(r"[A-Za-z0-9]{5,32}", channel or ""):
         return await m.answer(i18n.t(lang, "invalid_code"))
-    did = db.q("INSERT INTO downloads(tg_id,channel) VALUES(?,?)", (m.from_user.id, channel))
-    db.add_job("download", json.dumps({"channel": channel, "tg": m.from_user.id, "did": did}))
+    # 🚦 gate سهمیه — رایگان: FREE_DAILY_DOWNLOADS در روز؛ پرمیوم: نامحدود
+    tg = m.from_user.id
+    if not db.can_download(tg):
+        pl = db.plan_name(tg) or ("Free", "-")
+        return await m.answer(
+            (f"⛔ سهمیهٔ امروز ({config.FREE_DAILY_DOWNLOADS} دانلود) تمام شد.\n"
+             f"پلن فعلی: {pl[0]} — برای نامحدود: /plan")
+            if lang == "fa" else
+            f"⛔ Daily quota ({config.FREE_DAILY_DOWNLOADS} downloads) reached.\n"
+            f"Plan: {pl[0]} — for unlimited: /plan",
+            reply_markup=_back(lang))
+    did = db.q("INSERT INTO downloads(tg_id,channel) VALUES(?,?)", (tg, channel))
+    db.quota_bump(tg)
+    db.add_job("download", json.dumps({"channel": channel, "tg": tg, "did": did}))
     await m.answer(i18n.t(lang, "queued"))
 
 @router.message(F.text)
@@ -442,7 +454,10 @@ async def on_text(m: Message):
         parts = txt.split()
         if len(parts) < 3 or not re.fullmatch(r"[A-Za-z0-9]{5,32}", parts[0]):
             return await m.answer(i18n.t(lang, "invalid_code"))
+        if not db.can_download(m.from_user.id):
+            return await m.answer("⛔ سهمیهٔ روزانه تمام شد — ارتقا: /plan" if lang == "fa" else "⛔ Daily quota reached — upgrade: /plan")
         did = db.q("INSERT INTO downloads(tg_id,channel) VALUES(?,?)", (m.from_user.id, parts[0]))
+        db.quota_bump(m.from_user.id)
         db.add_job("clip", json.dumps({"channel": parts[0], "offset": int(parts[1] or 0),
                                        "dur": int(parts[2] or 30), "tg": m.from_user.id, "did": did}))
         await m.answer(i18n.t(lang, "queued"))
@@ -459,7 +474,10 @@ async def on_text(m: Message):
     elif mode == "speaker":
         code = _room_code(txt)
         if not code: return await m.answer(i18n.t(lang, "invalid_code"))
+        if not db.can_download(m.from_user.id):
+            return await m.answer("⛔ سهمیهٔ روزانه تمام شد — ارتقا: /plan" if lang == "fa" else "⛔ Daily quota reached — upgrade: /plan")
         did = db.q("INSERT INTO downloads(tg_id,channel) VALUES(?,?)", (m.from_user.id, code))
+        db.quota_bump(m.from_user.id)
         db.add_job("speaker", json.dumps({"channel": code, "tg": m.from_user.id, "did": did}))
         await m.answer(i18n.t(lang, "queued"))
     elif mode == "talk":
@@ -558,6 +576,37 @@ async def stats(m: Message):
     jobs = db.q("SELECT status, COUNT(*) FROM queue GROUP BY status", fetch=True)
     await m.answer("📊 " + ", ".join(f"{s}={n}" for s, n in rows) + "\n⚙️ " +
                    ", ".join(f"{s}={n}" for s, n in jobs))
+
+@router.message(Command("plan"))
+async def plan_cmd(m: Message):
+    """کاربر: وضعیت پلن و سهمیه + پلنهای موجود."""
+    tg = m.from_user.id
+    pl = db.plan_name(tg) or ("Free", "-")
+    if db.is_premium(tg):
+        cur = (f"⭐ پلن فعلی: {pl[0]} (تا {pl[1]}) — دانلود نامحدود"
+               if pl[0] != "Free" else f"پلن فعلی: Free (تا {pl[1]})")
+    else:
+        cur = f"پلن فعلی: Free — باقیماندهٔ امروز: {db.quota_left(tg, config.FREE_DAILY_DOWNLOADS)}/{config.FREE_DAILY_DOWNLOADS} دانلود"
+    txt = (cur + "\n\n💳 پلنها:\n"
+           "• Free — ۳ دانلود در روز\n"
+           "• Premium — ۲۵۰,۰۰۰ تومان/ماه: دانلود نامحدود، کلیپ ۹۰ث، ترنسکریپت\n"
+           "• B2B (مدیر هاوس) — ۹۰۰,۰۰۰ تومان/ماه: همهٔ پرمیوم + گزارش هفتگی\n\n"
+           "برای ارتقا با ادمین صحیح کن یا پرداخت را انجام بده و رسید را بفرست.")
+    await m.answer(txt)
+
+@router.message(Command("grant"))
+async def grant_cmd(m: Message):
+    """ادمین: /grant <tg_id> <Premium|B2B> [روز] — اعطای پلن."""
+    if m.from_user.id != config.ADMIN_CHAT_ID: return
+    parts = (m.text or "").split()
+    if len(parts) < 3 or not parts[1].lstrip("-").isdigit():
+        return await m.answer("فرمت: /grant <tg_id> <Premium|B2B> [روز=۳۰]")
+    tg, plan = int(parts[1]), parts[2]
+    if plan not in ("Free", "Premium", "B2B"):
+        return await m.answer("پلن باید Free/Premium/B2B باشد.")
+    days = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 30
+    exp = db.grant_sub(tg, plan, days)
+    await m.answer(f"✅ پلن {plan} تا {exp} برای کاربر {tg} فعال شد.")
 
 @router.message(Command("takedown"))
 async def takedown(m: Message):

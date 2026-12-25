@@ -58,9 +58,9 @@ def user_report(handle, lang="fa"):
 # ── 👤 «پروفایل من» کاربر در بات + تحلیل کامل اکانت ──
 def my_profile_card(tg_id, ch_handle, lang="fa"):
     """کارت شخصی کاربر داخل بات: زبان، پلن، سهمیه، کلیدواژههای دیدهبانی + کارنامهٔ CH اگر متصل کرده باشد."""
-    from . import db, config
+    from . import db
     pl = db.plan_name(tg_id)
-    left = db.quota_left(tg_id, config.FREE_DAILY_DOWNLOADS)
+    left = db.quota_left(tg_id, db.daily_limit(tg_id))
     watches = db.q("SELECT kind,target FROM watches WHERE tg_id=?", (tg_id,), fetch=True)
     dl_total = db.q("SELECT COUNT(*) FROM downloads WHERE tg_id=? AND status='done'", (tg_id,), fetch=True)[0][0]
     head = {"fa": "👤 پروفایل من در Clubhouse Agent", "en": "👤 My Clubhouse Agent profile"}.get(lang,

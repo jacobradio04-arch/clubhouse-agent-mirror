@@ -59,6 +59,25 @@ def is_premium(tg_id):
     try: return _dt.date.fromisoformat(r[0][0]) >= _dt.date.today()
     except ValueError: return False
 
+def daily_limit(tg_id):
+    """سهمیهٔ دانلود روزانه — پرمیوم نامحدود، رایگان FREE_DAILY_DOWNLOADS."""
+    from . import config
+    return 10**9 if is_premium(tg_id) else config.FREE_DAILY_DOWNLOADS
+
+def can_download(tg_id):
+    """True اگر سهمیهٔ امروز اجازه دهد — برای gate دانلود/کلیپ/گوینده."""
+    used = q("SELECT n FROM quota WHERE day=? AND tg_id=?",
+             (time.strftime("%Y-%m-%d"), tg_id), fetch=True)
+    return (used[0][0] if used else 0) < daily_limit(tg_id)
+
+def grant_sub(tg_id, plan, days=30):
+    """اعطای پلن توسط ادمین — ثبت در subs با انقضا از امروز."""
+    import datetime as _dt
+    exp = (_dt.date.today() + _dt.timedelta(days=days)).isoformat()
+    q("INSERT INTO subs(tg_id,plan,expires) VALUES(?,?,?) ON CONFLICT(tg_id) DO UPDATE SET plan=?, expires=?",
+      (tg_id, plan, exp, plan, exp))
+    return exp
+
 def plan_name(tg_id):
     r = q("SELECT plan, expires FROM subs WHERE tg_id=?", (tg_id,), fetch=True)
     return (r[0] if r else None)
