@@ -1,0 +1,4 @@
+work/
+*.ts
+*.ogg
+__pycache__/

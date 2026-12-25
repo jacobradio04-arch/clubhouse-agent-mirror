@@ -1,0 +1,17 @@
+[Unit]
+Description=Clubhouse Agent — global Clubhouse assistant Telegram bot (read-only)
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/workspace/bot-secrets/bot.env
+EnvironmentFile=/workspace/bot-secrets/ch.env
+Environment=ADMIN_CHAT_ID=7097323789
+WorkingDirectory=/root/clubhouse-agent
+ExecStart=/workspace/clubhouse-agent/.venv/bin/python -m chagent.bot
+Restart=always
+RestartSec=10
+User=root
+
+[Install]
+WantedBy=multi-user.target

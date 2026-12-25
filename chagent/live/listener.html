@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<script src="AgoraRTC_N-4.20.0.js"></script>
+<script>
+// شنوندهٔ زندهٔ آگورا — فقط subscribe صدا → WebAudio mix → MediaRecorder → POST چانکها
+const q = new URLSearchParams(location.search);
+const status = el => { console.log("STAT:" + el); fetch("/livechunk/" + q.get("channel") + "?status=" + encodeURIComponent(el), {method:"POST"}).catch(()=>{}); };
+let rec = null, hooked = 0;
+async function main() {
+  try {
+    const { appid, token, channel, uid } = Object.fromEntries(q);
+    status("joining");
+    const client = AgoraRTC.createClient({ mode: "live", codec: "vp8" });
+    client.setClientRole("audience");
+    const ids = appid.split(",").map(x => x.trim()).filter(Boolean);
+    let joinedErrs = [];
+    for (const id of ids) {
+      for (const tok of [token || null, null]) {
+        try {
+          await client.join(id, channel, tok, uid ? Number(uid) : null);
+          joinedErrs = []; break;
+        } catch (je) {
+          joinedErrs.push((je.message || je).slice(0, 40));
+          try { await client.leave(); } catch (e) {}
+          await new Promise(r => setTimeout(r, 300));
+        }
+      }
+      if (!joinedErrs.length) break;
+    }
+    if (joinedErrs.length) { status("fatal:all-ids " + joinedErrs.join(" / ")); return; }
+    status("joined");
+    const ctx = new AudioContext();
+    const dest = ctx.createMediaStreamDestination();
+    const startRec = () => {
+      if (rec) return;
+      rec = new MediaRecorder(dest.stream, { mimeType: "audio/webm" });
+      rec.ondataavailable = async ev => {
+        if (ev.data && ev.data.size) {
+          try { const r = await fetch("/livechunk/" + channel, { method: "POST", body: ev.data }); if (!r.ok) status("postErr" + r.status); }
+          catch (e) { status("postFail:" + e.message); }
+        }
+      };
+      rec.start(2000);
+      status("recStarted");
+    };
+    client.on("user-published", async (user, mediaType) => {
+      if (mediaType !== "audio") return;
+      try {
+        const track = await client.subscribe(user, mediaType);
+        const src = ctx.createMediaStreamSource(new MediaStream([track.getMediaStreamTrack()]));
+        src.connect(dest);
+        hooked++;
+        status("audioHooked:" + hooked);
+        startRec();
+      } catch (e) { status("hookErr:" + (e.message || e)); }
+    });
+    client.on("user-unpublished", u => status("unpub:" + (u.uid || "?")));
+  } catch (e) { status("fatal:" + (e.message || e)); }
+}
+main();
+</script></body></html>
