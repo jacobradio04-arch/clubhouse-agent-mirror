@@ -39,8 +39,8 @@ def call(path, body=None, method=None, timeout=35, retries=3):
             return {"success": False, "error_message": str(e)}
     return {"success": False, "error_message": "retry exhausted"}
 
-import contextlib
-_401_guard = {"in": False}
+import contextlib, threading
+_401_lock = threading.Lock()  # دو 401 همزمان = دو revive با رمز — جلوگیری با قفل
 
 def search(q, page_size=20, types=("LiveChannel",)):
     """جستجو — بدون limit_to_object_types سرور 400 میدهد (کشف زندهٔ ۲۰۲۶-۱۲-۲۵)."""
@@ -48,11 +48,11 @@ def search(q, page_size=20, types=("LiveChannel",)):
 
 def _smart(path, body):
     """هندل 401 بدون بازگشت بازگشتی: probe /me → throttle جعلی یا احیا + retry."""
-    if _401_guard["in"]:
+    if not _401_lock.acquire(blocking=False):
+        # یک نخ دیگر همین الان درحال probe/revive است — منتظر نمان (deadlock با قفل سشن)
         return {"success": False, "error_message": "HTTP 401", "_code": 401}
-    from . import sessionmgr
-    _401_guard["in"] = True
     try:
+        from . import sessionmgr
         ok, _ = sessionmgr.probe_alive()
         if ok:
             return {"success": False, "error_message": "سرور موقتاً شلوغ است — چند لحظه بعد دوباره", "_throttle": True}
