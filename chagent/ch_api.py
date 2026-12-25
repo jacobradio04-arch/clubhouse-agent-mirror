@@ -30,7 +30,7 @@ def call(path, body=None, method=None, timeout=35, retries=3):
         except urllib.error.HTTPError as e:
             if e.code in (503, 429) and i < retries - 1:   # توقف و backoff — قانون رله
                 time.sleep(wait); wait *= 2; continue
-            if e.code == 401 and not _401_guard["in"] and body is not None:
+            if e.code == 401 and body is not None:
                 return _smart(path, body)   # فقط برای POSTهای اکانتی
             return {"success": False, "error_message": f"HTTP {e.code}", "_code": e.code}
         except Exception as e:
@@ -74,4 +74,4 @@ def _smart(path, body):
         except urllib.error.HTTPError as e:
             return {"success": False, "error_message": f"HTTP {e.code}", "_code": e.code}
     finally:
-        _401_guard["in"] = False
+        _401_lock.release()  # قفل همیشه آزاد میشود تا 401های بعدی هم هندل شوند
