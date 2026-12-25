@@ -1,5 +1,5 @@
 """کلاینت رله — GET/POST با هدرهای سشن تستی، بکوف نمایی روی 503/429، فقط jacobradio.cv."""
-import json, time, urllib.request, urllib.error
+import json, threading, time, urllib.request, urllib.error
 from . import config
 
 def _headers():
@@ -39,7 +39,7 @@ def call(path, body=None, method=None, timeout=35, retries=3):
             return {"success": False, "error_message": str(e)}
     return {"success": False, "error_message": "retry exhausted"}
 
-import contextlib, threading
+
 _401_lock = threading.Lock()  # دو 401 همزمان = دو revive با رمز — جلوگیری با قفل
 
 def search(q, page_size=20, types=("LiveChannel",)):

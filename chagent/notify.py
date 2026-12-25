@@ -1,5 +1,5 @@
 """دیدهبان: اعلان ریپلی جدید/لایو شدن — برای هر اتاق/هاوس/کاربری که کاربر دنبال کرده."""
-import json, time, threading
+import time, threading
 from . import db, ch_api, config
 
 def poll_loop(bot):
@@ -29,13 +29,20 @@ def _poll_club(bot, club_id):
         # ریپلی جدید! به همهٔ دنبالکنندهها خبر بده + دکمهٔ دانلود آنی
         r = replays_list[0]
         topic = ((r.get("channel_obj") or {}).get("topic")) or r.get("topic") or "اتاق"
-        subs = db.q("SELECT tg_id FROM watches WHERE kind='club' AND target=?", (str(club_id),), fetch=True)
+        subs = db.q("SELECT tg_id FROM watches WHERE kind='club' AND target=? AND tg_id IS NOT NULL", (str(club_id),), fetch=True)
+        sent = 0
         for (tg,) in subs:
             try:
                 bot.send_message(tg, f"🎬 ریپلی جدید منتشر شد!\n🎙 {topic}\nکد: {latest}",
                                  reply_markup=_dl_kb(latest))
+                sent += 1
             except Exception: pass
-    db.q("UPDATE watches SET last_seen=? WHERE kind='club' AND target=?", (str(latest), str(club_id)))
+        # last_seen فقط بعد از لااقل یک اعلان موفق جلو میرود — وگرنه ریپلی گم میشود
+        if sent or not subs:
+            db.q("UPDATE watches SET last_seen=? WHERE kind='club' AND target=?", (str(latest), str(club_id)))
+    elif not last:
+        # اولین مشاهده — فقط ثبت، بدون اعلان
+        db.q("UPDATE watches SET last_seen=? WHERE kind='club' AND target=?", (str(latest), str(club_id)))
 
 def _poll_channel(bot, channel):
     """واچ اتاق: لایو → پس از پایان و انتشار ریپلی، اعلان + دکمهٔ دانلود."""

@@ -7,7 +7,8 @@ _db = None
 
 def init():
     global _db
-    _db = sqlite3.connect(config.DB_PATH, check_same_thread=False)
+    _db = sqlite3.connect(config.DB_PATH, check_same_thread=False, timeout=30)
+    _db.execute("PRAGMA busy_timeout=30000")
     _db.executescript("""
     CREATE TABLE IF NOT EXISTS users(
       tg_id INTEGER PRIMARY KEY, lang TEXT DEFAULT 'fa',
@@ -66,10 +67,14 @@ def add_job(kind, payload):
     return q("INSERT INTO queue(kind,payload) VALUES(?,?)", (kind, payload))
 
 def next_job():
-    r = q("SELECT id,kind,payload FROM queue WHERE status='new' ORDER BY id LIMIT 1", fetch=True)
-    if not r: return None
-    q("UPDATE queue SET status='running' WHERE id=?", (r[0][0],))
-    return r[0]
+    # اتمیک: SELECT+UPDATE زیر یک قفل — دو worker هرگز یک job را نمیتوانند بگیرند
+    with _lock:
+        cur = _db.execute("SELECT id,kind,payload FROM queue WHERE status='new' ORDER BY id LIMIT 1")
+        r = cur.fetchone()
+        if not r: return None
+        _db.execute("UPDATE queue SET status='running' WHERE id=?", (r[0],))
+        _db.commit()
+        return r
 
 def finish_job(jid, result, status="done"):
     q("UPDATE queue SET status=?, result=? WHERE id=?", (status, result, jid))

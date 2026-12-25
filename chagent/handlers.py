@@ -4,7 +4,7 @@ from pathlib import Path
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.filters import Command
-from . import db, replays, config, worker, features, i18n, reports, bonus, uploadam
+from . import db, replays, config, features, i18n, reports, bonus, uploadam
 from . import ch_api
 
 router = Router()
@@ -480,7 +480,17 @@ async def on_text(m: Message):
         if not club: return await m.answer(i18n.t(lang, "notfound"))
         await m.answer(reports.house_deep_report(club, lang), reply_markup=_back(lang))
     elif mode and mode.startswith("bonus:"):
-        await m.answer(bonus.run(mode.split(":", 1)[1], txt, lang))
+        rep = bonus.run(mode.split(":", 1)[1], txt, lang)
+        await m.answer(rep.split("\nTALKCSV:")[0], reply_markup=_back(lang))
+        # تحویل واقعی فایل CSV زمان صحت گویندهها (تا پیش از این فقط ساخته میشد و هرگز ارسال نمیشد)
+        if "\nTALKCSV:" in rep:
+            from pathlib import Path as _P
+            try:
+                fp = _P(rep.split("\nTALKCSV:", 1)[1].strip())
+                with open(fp, "rb") as fh:
+                    await m.answer_document(fh, caption=f"📊 talk-time {fp.stem.replace('talk_', '')}")
+            except Exception as _e:
+                await m.answer(f"⚠ ارسال فایل شکست خورد: {_e}")
     elif mode == "watch":
         if txt.isdigit() and len(txt) > 10:
             db.q("INSERT OR IGNORE INTO watches(tg_id,kind,target) VALUES(?,?,?)", (m.from_user.id, "club", txt))
@@ -533,7 +543,13 @@ def send_job_result(bot, jid, kind, payload, status, result):
              (str(f), f.stat().st_size, p.get("did")))
         replays.cleanup(f)
     except Exception:
-        pass
+        # بلع بیصدا ممنوع — کاربر باید بداند چیزی نیامده و لاگ هم داشته باشیم
+        import logging
+        logging.getLogger(__name__).exception("job %s delivery failed", jid)
+        try:
+            bot.send_message(p["tg"], "⚠ تحویل فایل به مشکل خورد — دوباره تلاش کن یا به ادمین خبر بده.")
+        except Exception:
+            pass
 
 @router.message(Command("stats"))
 async def stats(m: Message):

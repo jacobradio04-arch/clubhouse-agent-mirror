@@ -2,8 +2,7 @@
 
 ورودی فقط: @username / شناسهٔ کلاب / کد اتاق — بدون شناسهٔ عددی از کاربر.
 """
-import time
-from collections import defaultdict, Counter
+from collections import Counter
 from . import ch_api
 
 def _fmt_dur(ms):
@@ -61,7 +60,6 @@ def my_profile_card(tg_id, ch_handle, lang="fa"):
     """کارت شخصی کاربر داخل بات: زبان، پلن، سهمیه، کلیدواژههای دیدهبانی + کارنامهٔ CH اگر متصل کرده باشد."""
     from . import db, config
     pl = db.plan_name(tg_id)
-    today = __import__("time").strftime("%Y-%m-%d")
     left = db.quota_left(tg_id, config.FREE_DAILY_DOWNLOADS)
     watches = db.q("SELECT kind,target FROM watches WHERE tg_id=?", (tg_id,), fetch=True)
     dl_total = db.q("SELECT COUNT(*) FROM downloads WHERE tg_id=? AND status='done'", (tg_id,), fetch=True)[0][0]

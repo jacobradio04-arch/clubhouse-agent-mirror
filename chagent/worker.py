@@ -1,6 +1,5 @@
 """صف کار — یک worker، یک همزمانی، فاصلهٔ سخت بین کارها، پاکسازی فایل موقت."""
 import threading, time, json, traceback
-from pathlib import Path
 from . import db, replays, config
 
 def _run_download(payload):

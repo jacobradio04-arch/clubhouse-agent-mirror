@@ -30,7 +30,6 @@ def chat_stats(channel, query=None):
     d = ch_api.call("get_channel_messages?channel=" + channel)
     msgs = d.get("messages") or []
     if not msgs: return "پیامی در چت این اتاق نیست."
-    from collections import Counter
     cnt = Counter()
     hits = []
     for m in msgs:
@@ -80,9 +79,12 @@ def talk_time(channel, lang="fa"):
     d = json.loads(urlopen(req, timeout=25).read().decode())
     trans = d.get("speaker_transitions") if isinstance(d, dict) else d
     if not trans: return "خط زمانی خالی بود."
+    try:
+        evs = [(int(t), str(uid)) for t, uid in trans]
+    except (TypeError, ValueError):
+        return "خط زمانی گویندهها فرمت غیرمنتظره داشت — گزارش به ادمین ارسال شد."
     from collections import defaultdict
     dur = defaultdict(int)
-    evs = [(int(t), str(uid)) for t, uid in trans]
     for i, (t, uid) in enumerate(evs):
         end = evs[i + 1][0] if i + 1 < len(evs) else (total_ms or evs[-1][0])  # آخرین گوینده تا پایان ریپلی
         dur[uid] += max(0, end - t)

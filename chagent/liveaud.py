@@ -1,6 +1,6 @@
 """گوش دادن زندهٔ اتاق لایو — headless Chrome + AgoraRTC → webm چانک → ffmpeg → HLS.
 start_live(code, appid, token, channel_id) → True/False | stop_live(code) | status."""
-import os, shutil, subprocess, threading, time
+import os, subprocess, threading
 from pathlib import Path
 
 WORK = Path(os.environ.get("CHAGENT_WORK", "/root/persianclub/work"))

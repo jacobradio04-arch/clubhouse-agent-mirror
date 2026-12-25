@@ -24,8 +24,7 @@ def upload(file_path: str, name: str = None):
     # 2) PUT bytes (بدون هدر auth — امضای آماده)
     with open(file_path, "rb") as f:
         put = urllib.request.Request(up, data=f.read(), method="PUT")
-        r = urllib.request.urlopen(put, timeout=600)
-        etag = r.headers.get("ETag", "")
+        urllib.request.urlopen(put, timeout=600).read()
     # 3) confirm
     body = {"object_key": key, "public_uuid": uuid, "node_id": 1,
             "original_name": name, "size_bytes": size}

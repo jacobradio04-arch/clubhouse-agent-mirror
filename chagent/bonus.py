@@ -150,7 +150,6 @@ def talkcsv(txt, lang="fa"):
     try:
         code = _room(txt)
         if not code: return "کد یا لینک اتاق ریپلی معتبر بفرست."
-        from . import features
         jr = ch_api.call("join_replay_channel", {"channel": code, "reason": "listen"})
         url = jr.get("primary_speaker_list_url")
         if not url: return "این ریپلی تایملاین گویندهها ندارد."
@@ -174,17 +173,16 @@ def talkcsv(txt, lang="fa"):
         tot = sum(dur.values()) or 1
         for u, s in ranked:
             w.writerow([names.get(u, u), u, s // 60000, int(s % 60000 / 1000), round(100 * s / tot, 1)])
-        from pathlib import Path
         out = config.WORKDIR / f"talk_{code}.csv"
         out.write_text(buf.getvalue(), encoding="utf-8")
-        return f"📄 فایل CSV زمان صحت گویندههای اتاق {code} ساخته شد — در پیام بعدی میآید.\n{out}"
+        return f"📄 فایل CSV زمان صحت گویندههای اتاق {code} ساخته شد — همین پیام بعدی ارسال میشود.\nTALKCSV:{out}"
     except Exception as e:
         return _err(e, "خطا در ساخت CSV", "talk csv error")
 
 # 8️⃣ لینک استریم — ریپلی m3u8 / لایو با گوش دادن زندهٔ آگورا
 def m3u8(txt, lang="fa"):
     try:
-        from . import handlers as _h, liveaud, config as _cfg
+        from . import handlers as _h, liveaud
         link = (txt or "").strip()
         code = _room(link)
         if not code: return "کد یا لینک اتاق معتبر بفرست."
@@ -200,7 +198,7 @@ def m3u8(txt, lang="fa"):
             jc = ch_api.call("join_channel", {"channel": code, "attribute": "listener"})
             if not jc.get("channel"):
                 return "این کد نه ریپلی است نه اتاق لایو — لینک تازه بفرست."
-            appid = os.environ.get("AGORA_APP_ID", "938de3e8055e42b281bb8c6f69c21f78")
+            appid = os.environ.get("AGORA_APP_ID", (config.AGORA_APP_ID.split(",")[0].strip() if getattr(config, "AGORA_APP_ID", "") else "938de3e8055e42b281bb8c6f69c21f78"))
             tok = jc.get("token") or ""
             st, msg = liveaud.start_live(code, appid, tok, jc.get("user_profile_id"))
             import time as _t; _t.sleep(2)
@@ -213,7 +211,10 @@ def m3u8(txt, lang="fa"):
         sc = jr.get("source_channel") or {}
         import os
         base = os.environ.get("STREAM_PROXY_BASE", "")
-        link = (base.rstrip("/") + f"/stream/{code}/play.m3u8") if base else url
+        # هرگز لینک توکندار اصلی کلابهاوس به کاربر داده نمیشود — نشت اعتبار سشن
+        if not base:
+            return "🎧 لینک استریم فقط از مسیر پروکسی خودمان داده میشود — STREAM_PROXY_BASE هنوز تنظیم نیست. ادمین را خبر کن."
+        link = base.rstrip("/") + f"/stream/{code}/play.m3u8"
         return (f"🎧 لینک استریم اتاق {code}\n"
                 f"🎙 {(sc.get('topic') or '—')}\n"
                 f"(در VLC: Media → Open Network Stream)\n\n{link}"
